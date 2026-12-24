@@ -6,6 +6,7 @@ use super::super::{
     RECORD_PADDING, SYNC_EVERY, find_byte, read_bits,
 };
 use super::parallel::{BitSink, fill_bits, part_bounds, sync_parts, thread_count};
+use super::stored::start_words;
 use super::{Tables, read_range};
 use crate::Error;
 use crate::packed::reader::Source;
@@ -47,7 +48,7 @@ pub(super) fn check_records(
     let threads = thread_count(record_count >= PARALLEL_MIN_RECORDS).min(sync.len());
     let parts = sync_parts(sync.len(), threads);
     let bounds = part_bounds(&parts, &sync, records_length);
-    let mut starts = vec![0u64; records_length / 64 + 2];
+    let mut starts = vec![0u64; start_words(&counts)];
     fill_bits(&mut starts, &bounds, |number, range, sink| {
         let (first, last) = parts[number];
         let expected = if last == sync.len() {
@@ -55,9 +56,20 @@ pub(super) fn check_records(
         } else {
             (last - first) * SYNC_EVERY
         };
-        walk_records(source, section, layout, tables, range, expected, sink)
+        let part = Part {
+            range,
+            expected,
+            sync: &sync[first..last],
+        };
+        walk_records(source, section, layout, tables, &part, sink)
     })?;
     Ok(starts)
+}
+
+struct Part<'a> {
+    range: Range<usize>,
+    expected: usize,
+    sync: &'a [usize],
 }
 
 #[derive(Default)]
@@ -237,16 +249,20 @@ fn walk_records(
     section: usize,
     layout: &Layout,
     tables: &Tables,
-    range: Range<usize>,
-    expected: usize,
+    part: &Part,
     sink: &mut BitSink,
 ) -> Result<(), Error> {
     let invalid = |reason: &'static str| source.broken(reason);
     let total = layout.counts.records as usize + RECORD_PADDING;
     let base = layout.records.start;
     let mut window = Window::default();
-    let mut at = range.start;
-    for _ in 0..expected {
+    let mut at = part.range.start;
+    for number in 0..part.expected {
+        if number % SYNC_EVERY == 0 && part.sync[number / SYNC_EVERY] != at {
+            return Err(invalid(
+                "a feature record does not start where the sync table says",
+            ));
+        }
         let mut need = INITIAL_RECORD_WINDOW;
         let length = loop {
             let available = total - at;
@@ -260,13 +276,13 @@ fn walk_records(
                 Err(Fail::Invalid(reason)) => return Err(invalid(reason)),
             }
         };
-        if at + length > range.end {
+        if at + length > part.range.end {
             return Err(invalid("a feature record reaches beyond its part"));
         }
         sink.set(at, true);
         at += length;
     }
-    if at != range.end {
+    if at != part.range.end {
         return Err(invalid(
             "the feature records do not end where the sync table says",
         ));

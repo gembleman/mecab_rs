@@ -1,5 +1,5 @@
 use crate::char_property::{CharInfo, SentenceChars};
-use crate::constraint::{Constraint, ConstraintSet};
+use crate::constraint::{ConstraintSet, Constraints, ExtensionSet};
 use crate::dictionary::{Dictionary, UserIndex};
 use crate::error::Error;
 use crate::ids::{ElementId, NodeId};
@@ -15,8 +15,10 @@ mod connect_best;
 mod cost;
 mod lookup;
 mod nbest;
+mod stretch;
 
 use nbest::Marginals;
+pub(crate) use stretch::Stretch;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeSource {
@@ -184,6 +186,7 @@ impl Span {
 
 struct BestSite<'a> {
     lefts: &'a [LeftCandidate],
+    stretches: &'a [Stretch],
     position: usize,
     first: usize,
 }
@@ -200,6 +203,9 @@ pub(crate) struct Lattice {
     path_cost: i64,
     cost_overflow: bool,
     constraints: ConstraintSet,
+    extensions: ExtensionSet,
+    stretches: Vec<Stretch>,
+    best_stretches: Vec<Stretch>,
     links: Vec<PathLink>,
     agenda: Agenda,
     marginals: Marginals,
@@ -274,7 +280,7 @@ impl Lattice {
         &mut self,
         dictionary: &Dictionary,
         text: &str,
-        constraints: &[Constraint<'_>],
+        constraints: &Constraints<'_>,
     ) -> Result<(), Error> {
         self.reset(text, constraints);
         let eos = self.build::<false>(dictionary, text.as_bytes())?;
@@ -286,7 +292,7 @@ impl Lattice {
         &mut self,
         dictionary: &Dictionary,
         text: &str,
-        constraints: &[Constraint<'_>],
+        constraints: &Constraints<'_>,
     ) -> Result<(), Error> {
         self.reset(text, constraints);
         if self.constraints.is_active() {
@@ -308,16 +314,23 @@ impl Lattice {
         self.path_cost = i64::from(self.nodes[eos].cost);
     }
 
-    fn reset(&mut self, text: &str, constraints: &[Constraint<'_>]) {
+    fn reset(&mut self, text: &str, constraints: &Constraints<'_>) {
         let sentence_len = text.len();
         debug_assert!(sentence_len <= MAX_TEXT_LEN);
         self.nodes.clear();
         self.best_nodes.clear();
+        self.stretches.clear();
+        self.best_stretches.clear();
         self.path.clear();
         self.links.clear();
         self.marginals.ready = false;
         self.cost_overflow = false;
-        self.constraints.load(sentence_len, constraints);
+        self.constraints.load(sentence_len, constraints.as_slice());
+        self.extensions.load(
+            text,
+            constraints.stretch_runs(),
+            constraints.per_char_cost(),
+        );
         for ending in &mut self.ends[..self.ends_used] {
             ending.clear();
         }
@@ -333,6 +346,8 @@ impl Lattice {
         let keep = retained_capacity(sentence_len);
         shrink_over(&mut self.nodes, keep);
         shrink_over(&mut self.best_nodes, keep);
+        shrink_over(&mut self.stretches, keep);
+        shrink_over(&mut self.best_stretches, keep);
         shrink_over(&mut self.hits, keep);
         shrink_over(&mut self.path, keep);
         shrink_over(&mut self.links, keep);
@@ -365,6 +380,26 @@ impl Lattice {
 
     pub(crate) fn constraints(&self) -> &ConstraintSet {
         &self.constraints
+    }
+
+    pub(crate) fn stretches(&self) -> &[Stretch] {
+        &self.stretches
+    }
+
+    pub(crate) fn stretch_of(&self, index: usize) -> Option<&Stretch> {
+        stretch::find(&self.stretches, index)
+    }
+
+    pub(crate) fn stretch_lines_dropped(&self) -> u64 {
+        self.extensions.dropped_lines()
+    }
+
+    pub(crate) fn index_of(&self, raw: &RawNode) -> Option<usize> {
+        let offset = std::ptr::from_ref(raw)
+            .addr()
+            .checked_sub(self.nodes.as_ptr().addr())?;
+        let index = offset / size_of::<RawNode>();
+        (index < self.nodes.len() && offset.is_multiple_of(size_of::<RawNode>())).then_some(index)
     }
 
     fn push_node(&mut self, node: RawNode) -> NodeId {

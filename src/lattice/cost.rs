@@ -1,4 +1,5 @@
-use super::{BestNode, EndSlot, LeftCandidate, MAX_NODE_COST, MAX_PATH_LINKS};
+use super::stretch;
+use super::{BestNode, BestSite, EndSlot, LeftCandidate, MAX_NODE_COST, MAX_PATH_LINKS};
 use crate::error::Error;
 use crate::ids::NodeId;
 
@@ -66,14 +67,16 @@ pub(super) fn links_fit(existing: usize, added: usize) -> bool {
 pub(super) fn store_best(
     best_nodes: &mut [BestNode],
     ends: &mut [EndSlot],
-    position: usize,
+    site: &BestSite<'_>,
     index: usize,
     cost_without_word: i32,
     best: NodeId,
     overflow: &mut bool,
 ) {
     let node = &mut best_nodes[index];
-    let cost = cost_without_word + i32::from(node.candidate.word_cost);
+    let cost = cost_without_word
+        + i32::from(node.candidate.word_cost)
+        + stretch::cost_at(site.stretches, index);
     *overflow |= !cost_in_range(cost);
     node.prev = Some(best);
     node.cost = cost;
@@ -82,6 +85,6 @@ pub(super) fn store_best(
         cost,
         id: NodeId::from_index(index),
     };
-    let slot = &mut ends[node.candidate.end as usize - position - 1];
+    let slot = &mut ends[node.candidate.end as usize - site.position - 1];
     slot.push_untracked(left);
 }

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::constraint::{ConstraintSet, Constraints};
+use crate::constraint::Constraints;
 use crate::dictionary::Dictionary;
 use crate::error::Error;
 use crate::lattice::{Lattice, MAX_TEXT_LEN};
@@ -87,7 +87,7 @@ impl<D: DictionaryHandle> Tagger<D> {
     fn frame<'t, 'x>(&'t self, text: &'x str) -> Frame<'t, 'x> {
         Frame {
             dictionary: self.dictionary.dictionary(),
-            constraints: self.lattice.constraints(),
+            lattice: &self.lattice,
             text,
         }
     }
@@ -97,6 +97,10 @@ impl<D: DictionaryHandle> Tagger<D> {
             frame: self.frame(text),
             lattice: &self.lattice,
         }
+    }
+
+    pub fn stretch_lines_dropped(&self) -> u64 {
+        self.lattice.stretch_lines_dropped()
     }
 
     pub fn parse<'t, 'x>(&'t mut self, text: &'x str) -> Result<Path<'t, 'x>, Error> {
@@ -109,7 +113,7 @@ impl<D: DictionaryHandle> Tagger<D> {
     ) -> Result<Path<'t, 'x>, Error> {
         let text = constraints.text();
         self.run_on(text, |lattice, dictionary| {
-            lattice.parse_best(dictionary, text, constraints.as_slice())
+            lattice.parse_best(dictionary, text, constraints)
         })?;
         Ok(self.view(text).best_path())
     }
@@ -127,7 +131,7 @@ impl<D: DictionaryHandle> Tagger<D> {
     ) -> Result<LatticeView<'t, 'x>, Error> {
         let text = constraints.text();
         self.run_on(text, |lattice, dictionary| {
-            lattice.parse(dictionary, text, constraints.as_slice())
+            lattice.parse(dictionary, text, constraints)
         })?;
         Ok(self.view(text))
     }
@@ -142,7 +146,7 @@ impl<D: DictionaryHandle> Tagger<D> {
         }
         let text = constraints.text();
         self.run_on(text, |lattice, dictionary| {
-            lattice.parse_marginal(dictionary, text, constraints.as_slice(), theta)
+            lattice.parse_marginal(dictionary, text, constraints, theta)
         })?;
         Ok(self.view(text))
     }
@@ -151,9 +155,25 @@ impl<D: DictionaryHandle> Tagger<D> {
         &'t mut self,
         constraints: &Constraints<'x>,
     ) -> Result<NBest<'t, 'x>, Error> {
+        self.start_nbest(constraints, None)
+    }
+
+    pub fn parse_nbest_bounded<'t, 'x>(
+        &'t mut self,
+        constraints: &Constraints<'x>,
+        max_paths: usize,
+    ) -> Result<NBest<'t, 'x>, Error> {
+        self.start_nbest(constraints, Some(max_paths))
+    }
+
+    fn start_nbest<'t, 'x>(
+        &'t mut self,
+        constraints: &Constraints<'x>,
+        max_paths: Option<usize>,
+    ) -> Result<NBest<'t, 'x>, Error> {
         let text = constraints.text();
         self.run_on(text, |lattice, dictionary| {
-            lattice.start_nbest(dictionary, text, constraints.as_slice())
+            lattice.start_nbest(dictionary, text, constraints, max_paths)
         })?;
         Ok(NBest {
             dictionary: self.dictionary.dictionary(),
@@ -166,6 +186,6 @@ impl<D: DictionaryHandle> Tagger<D> {
 #[derive(Clone, Copy)]
 struct Frame<'t, 'x> {
     dictionary: &'t Dictionary,
-    constraints: &'t ConstraintSet,
+    lattice: &'t Lattice,
     text: &'x str,
 }

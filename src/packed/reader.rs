@@ -9,6 +9,7 @@ use super::{
     BLOCK_CODES, CELLS, CHAR_BLOCKS, CHAR_INDEX, CHAR_TABLE, DICRC, FEATURES, HEADER_BYTES, MATRIX,
     SECTIONS, TEMPLATES, UNKNOWN_STARTS, UNKNOWN_TOKENS,
 };
+use crate::PassedChecks;
 use crate::error::{Error, IoAction, io_error};
 use crate::mapped_bytes::MappedBytes;
 use crate::mapped_file::{MappedFile, open_unwritable};
@@ -68,6 +69,14 @@ pub struct PackedDictionary {
 
 impl PackedDictionary {
     pub fn open(path: &Path) -> Result<Self, Error> {
+        Self::open_checked(path, None)
+    }
+
+    pub fn open_with_passed_checks(path: &Path, passed: &dyn PassedChecks) -> Result<Self, Error> {
+        Self::open_checked(path, Some(passed))
+    }
+
+    fn open_checked(path: &Path, passed: Option<&dyn PassedChecks>) -> Result<Self, Error> {
         let file = open_unwritable(path).map_err(io_error(IoAction::Open, path))?;
         let file_length = file
             .metadata()
@@ -89,7 +98,7 @@ impl PackedDictionary {
         if map.len() as u64 != file_length {
             return Err(Error::format(path, "the file changed while it was opened"));
         }
-        let validated = validate::run(&source, header, &map[sections[CELLS].clone()])?;
+        let validated = validate::run(&source, header, &map[sections[CELLS].clone()], passed)?;
         Self::from_validated(path, map, sections, validated)
     }
 

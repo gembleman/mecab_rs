@@ -7,6 +7,7 @@ use crate::matrix::Matrix;
 use crate::nbest::{LinkSpan, PathLink};
 
 use super::cost::{best_left, cost_in_range, links_fit};
+use super::stretch;
 use super::{Lattice, LeftCandidate};
 
 fn newest_first<I: DoubleEndedIterator>(candidates: I) -> std::iter::Rev<I> {
@@ -95,7 +96,8 @@ impl Lattice {
         mut connection_cost: impl FnMut(u16) -> i16,
     ) {
         let right_node = self.nodes[right_id];
-        let word_cost = i32::from(right_node.word_cost);
+        let word_cost =
+            i32::from(right_node.word_cost) + stretch::cost_at(&self.stretches, right_id.index());
         let links_start = self.links.len();
         let (best_cost, best) = if NBEST {
             let mut best_cost = i32::MAX;

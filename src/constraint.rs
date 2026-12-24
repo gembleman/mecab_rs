@@ -1,6 +1,14 @@
 use crate::error::Error;
 use crate::feature_match::{matches_every_feature, partial_match};
-use crate::lattice::{RETAINED_MIN_ENTRIES, shrink_over};
+use crate::lattice::{MAX_NODE_COST, RETAINED_MIN_ENTRIES, shrink_over};
+
+pub(crate) const MAX_STRETCH_COST_PER_CHAR: i32 = i16::MAX as i32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct StretchRun {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum Boundary {
@@ -33,6 +41,8 @@ pub enum Constraint<'a> {
 pub struct Constraints<'t> {
     text: &'t str,
     items: Vec<Constraint<'t>>,
+    stretches: Vec<StretchRun>,
+    stretch_cost: i32,
 }
 
 impl<'t> Constraints<'t> {
@@ -40,6 +50,8 @@ impl<'t> Constraints<'t> {
         Self {
             text,
             items: Vec::new(),
+            stretches: Vec::new(),
+            stretch_cost: 0,
         }
     }
 
@@ -73,6 +85,31 @@ impl<'t> Constraints<'t> {
         Ok(self)
     }
 
+    pub fn stretch(&mut self, start: usize, end: usize) -> Result<&mut Self, Error> {
+        if let Some(run) = self.effective_stretch(start, end) {
+            self.check_character_boundary(start)?;
+            self.check_character_boundary(end)?;
+            self.stretches.push(run);
+        }
+        Ok(self)
+    }
+
+    pub fn stretch_cost(&mut self, per_char: i32) -> Result<&mut Self, Error> {
+        if !(0..=MAX_STRETCH_COST_PER_CHAR).contains(&per_char) {
+            return Err(Error::InvalidStretchCost { cost: per_char });
+        }
+        self.stretch_cost = per_char;
+        Ok(self)
+    }
+
+    pub(crate) fn stretch_runs(&self) -> &[StretchRun] {
+        &self.stretches
+    }
+
+    pub(crate) fn per_char_cost(&self) -> i32 {
+        self.stretch_cost
+    }
+
     pub(crate) fn push_boundary(&mut self, position: usize, kind: BoundaryKind) {
         if self.is_interior(position) {
             debug_assert!(self.text.is_char_boundary(position));
@@ -90,6 +127,16 @@ impl<'t> Constraints<'t> {
                 pattern,
             });
         }
+    }
+
+    fn effective_stretch(&self, start: usize, end: usize) -> Option<StretchRun> {
+        if start == 0 || start >= end || end > self.text.len() {
+            return None;
+        }
+        Some(StretchRun {
+            start: u32::try_from(start).ok()?,
+            end: u32::try_from(end).ok()?,
+        })
     }
 
     fn is_interior(&self, position: usize) -> bool {
@@ -275,5 +322,91 @@ impl ConstraintSet {
         self.admits_every_feature
             .push(matches_every_feature(feature.as_bytes()));
         self.feature_at[begin] = Some((self.spans.len() - 1) as u32);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Extension {
+    pub(crate) end: usize,
+    pub(crate) cost: i32,
+}
+
+#[derive(Default)]
+pub(crate) struct ExtensionSet {
+    run_end: Vec<u32>,
+    char_prefix: Vec<u32>,
+    per_char: i32,
+    dropped_lines: u64,
+}
+
+impl ExtensionSet {
+    pub(crate) fn load(&mut self, text: &str, runs: &[StretchRun], per_char: i32) {
+        debug_assert!((0..=MAX_STRETCH_COST_PER_CHAR).contains(&per_char));
+        self.run_end.clear();
+        self.char_prefix.clear();
+        self.shrink_oversized(text.len());
+        self.per_char = per_char;
+        if runs.is_empty() {
+            return;
+        }
+        self.fill_char_prefix(text);
+        self.run_end.resize(text.len() + 1, 0);
+        for run in runs {
+            let end = &mut self.run_end[run.start as usize];
+            *end = (*end).max(run.end);
+        }
+        if self.union_cost() > i64::from(MAX_NODE_COST / 2) {
+            self.run_end.clear();
+            self.char_prefix.clear();
+            self.dropped_lines += 1;
+        }
+    }
+
+    pub(crate) fn offer_at(&self, position: usize) -> Option<Extension> {
+        let end = *self.run_end.get(position)?;
+        if end == 0 {
+            return None;
+        }
+        let chars = self.char_prefix[end as usize] - self.char_prefix[position];
+        Some(Extension {
+            end: end as usize,
+            cost: self.per_char.wrapping_mul(chars as i32),
+        })
+    }
+
+    pub(crate) fn dropped_lines(&self) -> u64 {
+        self.dropped_lines
+    }
+
+    fn fill_char_prefix(&mut self, text: &str) {
+        const CONTINUATION_MASK: u8 = 0xC0;
+        const CONTINUATION_TAG: u8 = 0x80;
+        let mut chars = 0u32;
+        self.char_prefix.push(chars);
+        for &byte in text.as_bytes() {
+            chars += u32::from(byte & CONTINUATION_MASK != CONTINUATION_TAG);
+            self.char_prefix.push(chars);
+        }
+    }
+
+    fn union_cost(&self) -> i64 {
+        let mut covered = 0usize;
+        let mut chars = 0u64;
+        for (start, &end) in self.run_end.iter().enumerate() {
+            let end = end as usize;
+            if end > covered.max(start) {
+                let from = covered.max(start);
+                chars += u64::from(self.char_prefix[end] - self.char_prefix[from]);
+                covered = end;
+            }
+        }
+        let cost = chars.saturating_mul(u64::from(self.per_char.unsigned_abs()));
+        i64::try_from(cost).unwrap_or(i64::MAX)
+    }
+
+    fn shrink_oversized(&mut self, text_len: usize) {
+        let keep = RETAINED_MIN_ENTRIES.max(text_len.saturating_add(1));
+        shrink_over(&mut self.run_end, keep);
+        shrink_over(&mut self.char_prefix, keep);
     }
 }

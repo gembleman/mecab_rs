@@ -44,6 +44,7 @@ impl Lattice {
     ) -> Result<(), Error> {
         let Self {
             best_nodes,
+            best_stretches,
             ends,
             cost_overflow,
             ..
@@ -51,6 +52,7 @@ impl Lattice {
         let (head, later_ends) = ends.split_at_mut(position + 1);
         let site = BestSite {
             lefts: &head[position].lefts,
+            stretches: best_stretches,
             position,
             first,
         };
@@ -88,15 +90,7 @@ impl Lattice {
                 debug_assert!(usize::from(id) < column.len());
                 unsafe { *column.get_unchecked(usize::from(id)) }
             });
-            store_best(
-                best_nodes,
-                later_ends,
-                site.position,
-                next,
-                cost,
-                best,
-                overflow,
-            );
+            store_best(best_nodes, later_ends, site, next, cost, best, overflow);
         }
     }
 
@@ -119,11 +113,7 @@ impl Lattice {
         hot: &HotView<'_>,
         overflow: &mut bool,
     ) {
-        let BestSite {
-            lefts,
-            position,
-            first,
-        } = *site;
+        let BestSite { lefts, first, .. } = *site;
         let widest = widest_right_id(lefts);
         #[cfg(feature = "pair-stats")]
         record_pairs(&best_nodes[first..], lefts);
@@ -146,7 +136,7 @@ impl Lattice {
             } else {
                 best_left::<true>(lefts, column.into_cost_fn())
             };
-            store_best(best_nodes, later_ends, position, next, cost, best, overflow);
+            store_best(best_nodes, later_ends, site, next, cost, best, overflow);
         }
     }
 
@@ -185,7 +175,7 @@ impl Lattice {
             store_best(
                 best_nodes,
                 later_ends,
-                site.position,
+                site,
                 next - 1 - lane,
                 cost,
                 best,

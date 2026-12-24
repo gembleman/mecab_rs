@@ -8,6 +8,7 @@ use crate::error::Error;
 use crate::expand_cache::{self, Expansion};
 use crate::matrix::Matrix;
 use crate::packed::PackedDictionary;
+use crate::passed_checks::PassedChecks;
 use crate::system_dictionary::{DictionaryKind, SystemDictionary, TokenRecord};
 
 const MAX_USER_DICTIONARIES: usize = u8::MAX as usize;
@@ -74,9 +75,24 @@ impl Dictionary {
         Self::open_with_user(path, &[] as &[&Path])
     }
 
+    pub fn open_with_passed_checks(
+        path: impl AsRef<Path>,
+        passed: &dyn PassedChecks,
+    ) -> Result<Self, Error> {
+        Self::open_checked(path, &[] as &[&Path], Some(passed))
+    }
+
     pub fn open_with_user<P: AsRef<Path>>(
         path: impl AsRef<Path>,
         user_dictionaries: &[P],
+    ) -> Result<Self, Error> {
+        Self::open_checked(path, user_dictionaries, None)
+    }
+
+    fn open_checked<P: AsRef<Path>>(
+        path: impl AsRef<Path>,
+        user_dictionaries: &[P],
+        passed: Option<&dyn PassedChecks>,
     ) -> Result<Self, Error> {
         if user_dictionaries.len() > MAX_USER_DICTIONARIES {
             return Err(Error::Unsupported("more than 255 user dictionaries"));
@@ -88,22 +104,25 @@ impl Dictionary {
             ));
         }
         if !expand_cache::is_xz(path) {
-            let system = Self::open_system(path)?;
+            let system = Self::open_system(path, passed)?;
             return Self::assemble(path, system, user_dictionaries);
         }
         let cache = expand_cache::ensure(path)?;
-        let system = match Self::open_system(&cache.path) {
+        let system = match Self::open_system(&cache.path, passed) {
             Err(Error::Format { .. }) if cache.expansion == Expansion::Reused => {
                 let cache = expand_cache::replace_damaged(path, &cache)?;
-                Self::open_system(&cache.path)?
+                Self::open_system(&cache.path, passed)?
             }
             other => other?,
         };
         Self::assemble(&cache.path, system, user_dictionaries)
     }
 
-    fn open_system(path: &Path) -> Result<SystemParts, Error> {
-        let packed = Arc::new(PackedDictionary::open(path)?);
+    fn open_system(path: &Path, passed: Option<&dyn PassedChecks>) -> Result<SystemParts, Error> {
+        let packed = Arc::new(match passed {
+            Some(passed) => PackedDictionary::open_with_passed_checks(path, passed)?,
+            None => PackedDictionary::open(path)?,
+        });
         let matrix = Self::open_matrix(path, &packed)?;
         let chars = CharProperty::open_bytes(path, packed.char_table_mapped())?;
         if (matrix.left_size(), matrix.right_size()) != (packed.left_size(), packed.right_size()) {

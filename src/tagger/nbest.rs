@@ -27,7 +27,7 @@ impl<'x> NBest<'_, 'x> {
         Some(Path {
             frame: Frame {
                 dictionary: self.dictionary,
-                constraints: self.lattice.constraints(),
+                lattice: self.lattice,
                 text: self.text,
             },
             nodes: self.lattice.nodes(),

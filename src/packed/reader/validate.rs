@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::token_format::TokenFormat;
 use super::{CHUNK, PARAM_BYTES, Source};
+use crate::PassedChecks;
 use crate::char_table::{CHAR_TABLE_HEADER_BYTES, MAGIC as CHAR_TABLE_MAGIC};
 use crate::error::Error;
 use crate::hot_shape::HotShape;
@@ -399,12 +400,17 @@ fn check_dicrc(source: &Source) -> Result<Dicrc, Error> {
     })
 }
 
-pub(super) fn run(source: &Source, header: Header, cells: &[u8]) -> Result<Validated, Error> {
+pub(super) fn run(
+    source: &Source,
+    header: Header,
+    cells: &[u8],
+    passed: Option<&dyn PassedChecks>,
+) -> Result<Validated, Error> {
     check_section_sizes(source, &header)?;
     let (left_size, right_size) = check_matrix(source, &header)?;
     check_char_table(source, header.category_count)?;
     check_char_codes(source, header.code_count)?;
-    let checked = feature_check::check(source, FEATURES)?;
+    let checked = feature_check::check(source, FEATURES, passed)?;
     check_params(source, left_size, right_size)?;
     let unknown_count = check_unknown_starts(source, &header)?;
     check_token_sections(source, &header, unknown_count, &checked)?;

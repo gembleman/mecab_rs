@@ -2,8 +2,18 @@ use std::ops::Range;
 
 use super::{
     Candidate, CharInfo, Dictionary, Error, HitSite, Lattice, LinkSpan, NodeSource,
-    PackedDictionary, PackedView, PrefixHit, RawNode, Span, SystemDictionary, UserIndex,
+    PackedDictionary, PackedView, PrefixHit, RawNode, Span, Stretch, SystemDictionary, TokenRecord,
+    UserIndex,
 };
+use crate::constraint::Extension;
+use crate::ids::NodeId;
+
+#[derive(Clone, Copy)]
+struct HitEnds {
+    end: usize,
+    source: NodeSource,
+    stretch: Option<Extension>,
+}
 
 struct UnknownSite {
     begin: usize,
@@ -262,19 +272,16 @@ impl Lattice {
         } else {
             NodeSource::SystemExtended
         };
+        let ends = HitEnds {
+            end,
+            source,
+            stretch: self.stretch_after(found, hit_end, end),
+        };
         for token in view.tokens(hit.tokens()) {
-            if !BEST
-                && found.partial
-                && !self.constraints.admits(found.begin, end, |out| {
-                    let key = &sentence[found.surface..hit_end];
-                    words.write_feature(token.feature, str::from_utf8(key).unwrap_or(""), out);
-                })
-            {
-                continue;
-            }
-            let candidate =
-                Candidate::from_token(&token, found.surface, end, source, found.char_type);
-            self.push_candidate::<BEST>(found.begin, candidate);
+            self.push_hit_nodes::<BEST>(found, &token, ends, |out| {
+                let key = &sentence[found.surface..hit_end];
+                words.write_feature(token.feature, str::from_utf8(key).unwrap_or(""), out);
+            });
         }
     }
 
@@ -289,22 +296,93 @@ impl Lattice {
     ) {
         for hit_index in 0..self.hits.len() {
             let hit = self.hits[hit_index];
-            let (_, end) = hit_ends(dictionary, sentence, found, hit);
+            let (hit_end, end) = hit_ends(dictionary, sentence, found, hit);
+            let ends = HitEnds {
+                end,
+                source,
+                stretch: self.stretch_after(found, hit_end, end),
+            };
             for token_index in hit.tokens() {
                 let token = words.token(token_index);
-                if !BEST
-                    && found.partial
-                    && !self.constraints.admits(found.begin, end, |out| {
-                        out.push_str(words.feature(token.feature));
-                    })
-                {
-                    continue;
-                }
-                let candidate =
-                    Candidate::from_token(&token, found.surface, end, source, found.char_type);
-                self.push_candidate::<BEST>(found.begin, candidate);
+                self.push_hit_nodes::<BEST>(found, &token, ends, |out| {
+                    out.push_str(words.feature(token.feature));
+                });
             }
         }
+    }
+
+    #[inline(always)]
+    fn stretch_after(&self, found: &HitSite, hit_end: usize, end: usize) -> Option<Extension> {
+        if end != hit_end {
+            return None;
+        }
+        self.extensions
+            .offer_at(hit_end)
+            .filter(|offer| offer.end <= found.limit)
+    }
+
+    #[inline(always)]
+    fn push_hit_nodes<const BEST: bool>(
+        &mut self,
+        found: &HitSite,
+        token: &TokenRecord,
+        ends: HitEnds,
+        write_feature: impl Fn(&mut String),
+    ) {
+        if self.admits_hit::<BEST>(found, ends.end, &write_feature) {
+            let candidate =
+                Candidate::from_token(token, found.surface, ends.end, ends.source, found.char_type);
+            self.push_candidate::<BEST>(found.begin, candidate);
+        }
+        let Some(stretch) = ends.stretch else {
+            return;
+        };
+        if self.admits_hit::<BEST>(found, stretch.end, &write_feature) {
+            let candidate = Candidate::from_token(
+                token,
+                found.surface,
+                stretch.end,
+                ends.source,
+                found.char_type,
+            );
+            let host_len = (ends.end - found.surface) as u32;
+            self.push_stretched::<BEST>(found, candidate, host_len, stretch.cost);
+        }
+    }
+
+    #[inline(always)]
+    fn admits_hit<const BEST: bool>(
+        &mut self,
+        found: &HitSite,
+        end: usize,
+        write_feature: &impl Fn(&mut String),
+    ) -> bool {
+        BEST || !found.partial
+            || self
+                .constraints
+                .admits(found.begin, end, |out| write_feature(out))
+    }
+
+    #[inline(never)]
+    fn push_stretched<const BEST: bool>(
+        &mut self,
+        found: &HitSite,
+        candidate: Candidate,
+        host_len: u32,
+        cost: i32,
+    ) {
+        let entry = Stretch {
+            node: NodeId::from_index(self.node_count::<BEST>()),
+            host_len,
+            cost,
+        };
+        let table = if BEST {
+            &mut self.best_stretches
+        } else {
+            &mut self.stretches
+        };
+        table.push(entry);
+        self.push_candidate::<BEST>(found.begin, candidate);
     }
 
     pub(super) fn add_constrained_unknown(

@@ -34,6 +34,7 @@ pub mod packed;
 mod pair_stats;
 mod part;
 mod partial;
+mod passed_checks;
 mod section;
 mod system_dictionary;
 mod tagger;
@@ -49,6 +50,7 @@ pub use dictionary::Dictionary;
 pub use error::{Error, IoAction, ToolStage};
 pub use feature_text::FeatureText;
 pub use partial::PartialInput;
+pub use passed_checks::{CheckKey, PassedChecks};
 pub use tagger::{
     DEFAULT_THETA, DictionaryHandle, FeatureId, LatticeView, NBest, Node, NodeKind, Path, Tagger,
 };

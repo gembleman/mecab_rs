@@ -1,6 +1,7 @@
 mod parallel;
 mod piece_checks;
 mod records;
+mod stored;
 mod strings;
 
 use std::ops::Range;
@@ -13,6 +14,7 @@ use super::{
     RULE_CHAR_MASK, RULE_HEADER_BYTES, SPEC_BYTES,
 };
 use crate::Error;
+use crate::PassedChecks;
 use crate::packed::reader::Source;
 use crate::wire::u32_values;
 use piece_checks::check_pieces;
@@ -97,7 +99,18 @@ struct Tables<'a> {
     shape_ops: ShapeTable,
 }
 
-pub(in crate::packed) fn check(source: &Source, section: usize) -> Result<Checked, Error> {
+pub(in crate::packed) fn check(
+    source: &Source,
+    section: usize,
+    passed: Option<&dyn PassedChecks>,
+) -> Result<Checked, Error> {
+    match passed {
+        Some(passed) => stored::check_once(source, section, passed, check_fully),
+        None => check_fully(source, section),
+    }
+}
+
+fn check_fully(source: &Source, section: usize) -> Result<Checked, Error> {
     let layout = read_layout(source, section)?;
     let counts = layout.counts;
     let specs = check_specs(source, section, &layout)?;

@@ -85,8 +85,7 @@ impl DicrcEntries {
 
     fn text_of(&self, key: &str) -> String {
         self.get(key)
-            .map(|value| String::from_utf8_lossy(value).into_owned())
-            .unwrap_or_default()
+            .map_or_default(|value| String::from_utf8_lossy(value).into_owned())
     }
 }
 

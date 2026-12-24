@@ -62,7 +62,7 @@ impl Source<'_> {
         Ok(bytes)
     }
 
-    pub(super) fn chunks(
+    pub(in crate::packed) fn chunks(
         &self,
         section: usize,
         unit: usize,

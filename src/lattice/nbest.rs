@@ -1,5 +1,5 @@
 use super::{
-    Constraint, Dictionary, ElementId, Error, Lattice, NodeSource, PathLink, shrink_discarding,
+    Constraints, Dictionary, ElementId, Error, Lattice, NodeSource, PathLink, shrink_discarding,
 };
 
 #[derive(Default)]
@@ -38,7 +38,7 @@ impl Lattice {
         &mut self,
         dictionary: &Dictionary,
         text: &str,
-        constraints: &[Constraint<'_>],
+        constraints: &Constraints<'_>,
         theta: f32,
     ) -> Result<(), Error> {
         self.reset(text, constraints);
@@ -113,16 +113,20 @@ impl Lattice {
         &mut self,
         dictionary: &Dictionary,
         text: &str,
-        constraints: &[Constraint<'_>],
+        constraints: &Constraints<'_>,
+        max_paths: Option<usize>,
     ) -> Result<(), Error> {
         self.reset(text, constraints);
         let eos = self.build::<true>(dictionary, text.as_bytes())?;
-        self.agenda.start(eos);
+        self.agenda.start(eos, self.nodes.len(), max_paths);
         Ok(())
     }
 
     pub(crate) fn next_nbest_path(&mut self) -> bool {
         self.path.clear();
+        if !self.agenda.take_path_slot() {
+            return false;
+        }
         let Some(mut found) = self.advance_nbest() else {
             return false;
         };
@@ -139,6 +143,9 @@ impl Lattice {
     pub(super) fn advance_nbest(&mut self) -> Option<ElementId> {
         while let Some(top) = self.agenda.pop() {
             let node_id = self.agenda.node(top);
+            if !self.agenda.admit(node_id) {
+                continue;
+            }
             let node = &self.nodes[node_id];
             if node.source == NodeSource::Bos {
                 return Some(top);

@@ -44,6 +44,9 @@ type AgendaKey = Reverse<(i64, usize)>;
 pub(super) struct Agenda {
     elements: Vec<Element>,
     heap: BinaryHeap<AgendaKey>,
+    expansions: Vec<u32>,
+    expansion_limit: Option<u32>,
+    paths_left: usize,
 }
 
 impl Agenda {
@@ -54,17 +57,44 @@ impl Agenda {
         }
         shrink_over(&mut self.elements, keep);
         self.heap.shrink_to(keep);
+        shrink_over(&mut self.expansions, keep);
     }
 
-    pub(super) fn start(&mut self, eos: NodeId) {
+    pub(super) fn start(&mut self, eos: NodeId, node_count: usize, max_paths: Option<usize>) {
         self.elements.clear();
         self.heap.clear();
+        self.expansions.clear();
+        self.expansion_limit = max_paths.map(|paths| paths.min(u32::MAX as usize) as u32);
+        self.paths_left = max_paths.unwrap_or(usize::MAX);
+        if self.expansion_limit.is_some() {
+            self.expansions.resize(node_count, 0);
+        }
         self.elements.push(Element {
             node: eos,
             next: None,
             path_cost: 0,
         });
         self.heap.push(Reverse((0, 0)));
+    }
+
+    pub(super) fn take_path_slot(&mut self) -> bool {
+        if self.paths_left == 0 {
+            return false;
+        }
+        self.paths_left -= 1;
+        true
+    }
+
+    pub(super) fn admit(&mut self, node: NodeId) -> bool {
+        let Some(limit) = self.expansion_limit else {
+            return true;
+        };
+        let expanded = &mut self.expansions[node];
+        if *expanded >= limit {
+            return false;
+        }
+        *expanded += 1;
+        true
     }
 
     pub(super) fn node(&self, element: ElementId) -> NodeId {

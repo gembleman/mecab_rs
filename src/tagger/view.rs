@@ -62,21 +62,12 @@ impl<'t, 'x> LatticeView<'t, 'x> {
             self.lattice.path().is_sorted_by_key(|id| id.index()),
             "the best path is in ascending node order"
         );
-        self.index_of(node).is_some_and(|index| {
+        self.lattice.index_of(node.raw).is_some_and(|index| {
             self.lattice
                 .path()
                 .binary_search_by_key(&index, |id| id.index())
                 .is_ok()
         })
-    }
-
-    fn index_of(&self, node: Node<'_, '_>) -> Option<usize> {
-        let nodes = self.lattice.nodes();
-        let offset = std::ptr::from_ref(node.raw)
-            .addr()
-            .checked_sub(nodes.as_ptr().addr())?;
-        let index = offset / size_of::<RawNode>();
-        (index < nodes.len() && offset.is_multiple_of(size_of::<RawNode>())).then_some(index)
     }
 
     pub fn prob(&self, node: Node<'_, '_>) -> Option<f32> {
@@ -96,7 +87,7 @@ impl<'t, 'x> LatticeView<'t, 'x> {
     }
 
     fn marginal(&self, node: Node<'_, '_>) -> Option<(f32, f32, f32)> {
-        self.lattice.marginal(self.index_of(node)?)
+        self.lattice.marginal(self.lattice.index_of(node.raw)?)
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = Node<'t, 'x>> + use<'t, 'x> {

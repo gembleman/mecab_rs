@@ -53,8 +53,8 @@ impl Builder<'_> {
     fn children_of(&self, parent: &TrieNode) -> Vec<TrieNode> {
         let mut siblings: Vec<TrieNode> = Vec::new();
         let mut previous = 0;
-        for index in parent.first_key..parent.end_key {
-            let key = self.keys[index];
+        let keys = self.keys[..parent.end_key].iter().enumerate();
+        for (index, key) in keys.skip(parent.first_key) {
             if key.len() < parent.depth {
                 continue;
             }

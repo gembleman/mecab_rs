@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use super::Frame;
 use crate::feature_text::FeatureText;
-use crate::lattice::{NodeSource, RawNode};
+use crate::lattice::{NodeSource, RawNode, Stretch};
 
 const FEATURE_OFFSET_BITS: u32 = 32;
 const UNKNOWN_FEATURE_ID_BIT: u64 = 1 << FEATURE_OFFSET_BITS;
@@ -71,6 +71,23 @@ impl<'x> Node<'_, 'x> {
         self.raw.length as usize
     }
 
+    pub fn stretch_len(&self) -> usize {
+        self.stretch()
+            .map_or(0, |stretch| self.length() - stretch.host_len as usize)
+    }
+
+    pub fn host_surface(&self) -> &'x str {
+        &self.surface()[..self.length() - self.stretch_len()]
+    }
+
+    fn stretch(&self) -> Option<&Stretch> {
+        let lattice = self.frame.lattice;
+        if lattice.stretches().is_empty() {
+            return None;
+        }
+        lattice.stretch_of(lattice.index_of(self.raw)?)
+    }
+
     pub fn length_with_space(&self) -> usize {
         self.raw.length_with_space as usize
     }
@@ -79,7 +96,7 @@ impl<'x> Node<'_, 'x> {
         let dictionary = self.frame.dictionary;
         match self.raw.source {
             NodeSource::System => {
-                FeatureText::packed(&dictionary.system, self.raw.feature, self.surface())
+                FeatureText::packed(&dictionary.system, self.raw.feature, self.host_surface())
             }
             NodeSource::SystemExtended => FeatureText::packed(
                 &dictionary.system,
@@ -93,9 +110,12 @@ impl<'x> Node<'_, 'x> {
             NodeSource::UnknownFixed => {
                 FeatureText::text(dictionary.unknown_feature.as_deref().unwrap_or_default())
             }
-            NodeSource::Constrained => {
-                FeatureText::text(self.frame.constraints.feature_str(self.raw.feature))
-            }
+            NodeSource::Constrained => FeatureText::text(
+                self.frame
+                    .lattice
+                    .constraints()
+                    .feature_str(self.raw.feature),
+            ),
             NodeSource::Bos | NodeSource::Eos => FeatureText::text(&dictionary.bos_feature),
         }
     }

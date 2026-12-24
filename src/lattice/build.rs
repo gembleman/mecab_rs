@@ -6,7 +6,7 @@ use crate::utf8::sequence_len;
 
 use super::{
     BestNode, Candidate, EOS_END_PAST_LAST_FILLED, Lattice, LeftCandidate, MAX_TEXT_LEN,
-    NodeSource, RawNode,
+    NodeSource, RawNode, Stretch, stretch,
 };
 
 impl Lattice {
@@ -139,10 +139,18 @@ impl Lattice {
         self.path_cost = i64::from(self.best_nodes[eos].cost);
         self.collect_best_ids(eos);
         let best_nodes = &self.best_nodes;
+        let best_stretches = &self.best_stretches;
+        let stretches = &mut self.stretches;
         let mut left_end = 0;
         self.nodes
             .extend(self.path.iter_mut().enumerate().map(|(slot, id)| {
                 let best = best_nodes[*id];
+                if let Some(found) = stretch::find(best_stretches, id.index()) {
+                    stretches.push(Stretch {
+                        node: NodeId::from_index(slot),
+                        ..*found
+                    });
+                }
                 *id = NodeId::from_index(slot);
                 let node = Self::materialize_node(best, left_end, slot);
                 left_end = best.candidate.end;

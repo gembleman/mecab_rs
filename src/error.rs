@@ -3,6 +3,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::constraint::MAX_STRETCH_COST_PER_CHAR;
 use crate::lattice::{MAX_NODE_COST, MAX_TEXT_LEN};
 
 type Cause = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -97,6 +98,9 @@ pub enum Error {
     },
     InvalidTheta {
         theta: f32,
+    },
+    InvalidStretchCost {
+        cost: i32,
     },
 }
 
@@ -249,6 +253,10 @@ impl fmt::Display for Error {
             Self::InvalidTheta { theta } => write!(
                 formatter,
                 "cannot compute marginals with theta {theta}: it must be finite and positive"
+            ),
+            Self::InvalidStretchCost { cost } => write!(
+                formatter,
+                "the stretch cost {cost} per character is outside 0..={MAX_STRETCH_COST_PER_CHAR}"
             ),
         }
     }
